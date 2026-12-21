@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Scrobbles">
+<meta name="theme-color" content="#111214">
+<title>Scrobbles</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top">
+  <h1 id="title">Scrobbles</h1>
+  <button id="syncBtn" class="ghost" aria-label="Sync now">Sync</button>
+</header>
+<div id="syncBar" hidden><div id="syncFill"></div><span id="syncText"></span></div>
+<main id="view"></main>
+<nav id="tabs">
+  <button data-tab="home" class="on"><span class="ic">⌂</span>Home</button>
+  <button data-tab="charts"><span class="ic">▤</span>Charts</button>
+  <button data-tab="reports"><span class="ic">▥</span>Reports</button>
+  <button data-tab="settings"><span class="ic">⚙</span>Settings</button>
+</nav>
+<div id="tip" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>
