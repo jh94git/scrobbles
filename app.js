@@ -6,14 +6,20 @@ const PAGE_SIZE = 1000;
 const DAY = 86400;
 const PLACEHOLDER_IMG = '2a96cbd8b46e442fc41c2b86b821562f';
 const SEP = '\u0001';
-const ACCENTS = ['#338ced', '#e76624', '#00a888', '#e24d8b', '#9887ef', '#eb6263', '#0aac23'];
+// iOS system colours; '' means the default system blue for the current theme
+const ACCENTS = ['', '#5e5ce6', '#bf5af2', '#ff375f', '#ff9f0a', '#30d158', '#40c8e0', '#ff453a'];
+const ICON = {
+  chev: '<span class="chev"><svg class="i" viewBox="0 0 8 14"><path d="M1 1l6 6-6 6"/></svg></span>',
+  left: '<svg class="i" viewBox="0 0 24 24"><path d="M15 4l-8 8 8 8"/></svg>',
+  right: '<svg class="i" viewBox="0 0 24 24"><path d="M9 4l8 8-8 8"/></svg>',
+};
 
 /* ---------- settings ---------- */
 const cfg = {
   get user() { return localStorage.getItem('lb_user') || ''; },
   get token() { return localStorage.getItem('lb_token') || ''; },
-  get theme() { return localStorage.getItem('theme') || 'dark'; },
-  get accent() { return localStorage.getItem('accent') || ACCENTS[0]; },
+  get theme() { return localStorage.getItem('theme') || 'system'; },
+  get accent() { const a = localStorage.getItem('accent') || ''; return ACCENTS.includes(a) ? a : ''; },
   set(k, v) { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); },
 };
 
@@ -22,9 +28,10 @@ function applyTheme() {
     ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
     : cfg.theme;
   document.documentElement.dataset.theme = t;
-  document.documentElement.style.setProperty('--accent', cfg.accent);
-  document.documentElement.style.setProperty('--accent-soft', cfg.accent + '2e');
-  document.querySelector('meta[name=theme-color]').content = t === 'light' ? '#f4f4f5' : '#111214';
+  const st = document.documentElement.style;
+  if (cfg.accent) { st.setProperty('--accent', cfg.accent); st.setProperty('--accent-soft', cfg.accent + '2e'); }
+  else { st.removeProperty('--accent'); st.removeProperty('--accent-soft'); }
+  document.querySelector('meta[name=theme-color]').content = t === 'light' ? '#f2f2f7' : '#000000';
 }
 
 /* ---------- IndexedDB ---------- */
@@ -195,7 +202,7 @@ async function sync({ quiet = false } = {}) {
   if (syncing || !cfg.user) return;
   syncing = true;
   const btn = document.getElementById('syncBtn');
-  btn.disabled = true; btn.textContent = 'Syncing…';
+  btn.disabled = true; btn.classList.add('spin');
   try {
     const user = cfg.user;
     const total = (await api(countPath(user))).payload.count || 0;
@@ -252,7 +259,7 @@ async function sync({ quiet = false } = {}) {
     render();
   } finally {
     syncing = false;
-    btn.disabled = false; btn.textContent = 'Sync';
+    btn.disabled = false; btn.classList.remove('spin');
   }
 }
 let lastRender = 0;
@@ -339,7 +346,7 @@ function thumb(u, label) {
   return u ? `<img loading="lazy" src="${esc(u)}" alt="">` : `<div class="ph">${esc((label || '?').trim().charAt(0).toUpperCase() || '♪')}</div>`;
 }
 function rankList(rows, kind, limit, withImg = true) {
-  if (!rows.length) return '<div class="empty">No listens in this period.</div>';
+  if (!rows.length) return '<div class="emptybox">No listens in this period.</div>';
   const max = rows[0][1];
   return '<ul class="list">' + rows.slice(0, limit).map(([k, n], i) => {
     const [a, x] = k.split(SEP);
@@ -351,7 +358,7 @@ function rankList(rows, kind, limit, withImg = true) {
       <span class="rank">${i + 1}</span>${withImg ? thumb(u, t1) : ''}
       <div class="txt"><div class="t1">${esc(t1)}</div>${t2 ? `<div class="t2">${esc(t2)}</div>` : ''}
       <div class="bar" style="width:${(n / max * 100).toFixed(1)}%"></div></div>
-      <span class="n">${fmt(n)}</span></li>`;
+      <span class="n">${fmt(n)}</span>${ICON.chev}</li>`;
   }).join('') + '</ul>';
 }
 /* single-series bar chart with tap/hover tooltips and a table view */
@@ -368,7 +375,7 @@ function pct(cur, prev) {
   const d = Math.round((cur - prev) / prev * 100);
   return `<div class="d ${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '▲' : '▼'} ${Math.abs(d)}% vs previous</div>`;
 }
-function tile(k, v, extra = '') { return `<div class="tile"><div class="v">${v}</div><div class="k">${k}</div>${extra}</div>`; }
+function tile(k, v, extra = '') { return `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div>${extra}</div>`; }
 
 function streaks() {
   const days = new Set(S.map(p => dayKey(fromS(p.t))));
@@ -402,10 +409,22 @@ function render() {
   else if (state.tab === 'charts') html = chartsView();
   else if (state.tab === 'reports') html = reportsView();
   else html = settingsView();
-  view().innerHTML = html;
-  document.getElementById('title').textContent = artist ? 'Artist' : ({ home: 'Scrobbles', charts: 'Charts', reports: 'Reports', settings: 'Settings' })[state.tab];
+  const names = { home: 'Scrobbles', charts: 'Charts', reports: 'Reports', settings: 'Settings' };
+  const title = artist || names[state.tab];
+  view().innerHTML = (artist ? '' : `<h1 class="large">${esc(title)}</h1>`) + html;
+  document.getElementById('title').textContent = title;
+  const back = document.getElementById('back');
+  back.hidden = !artist;
+  document.getElementById('backLabel').textContent = state.stack.length > 1 ? state.stack[state.stack.length - 2] : names[state.tab];
   if (syncing) window.scrollTo(0, scrollY);
+  updateNavBar();
 }
+
+function updateNavBar() {
+  const artist = state.stack.length > 0;
+  document.getElementById('top').classList.toggle('scrolled', artist ? window.scrollY > 200 : window.scrollY > 36);
+}
+window.addEventListener('scroll', updateNavBar, { passive: true });
 
 function needData() {
   return S.length ? '' : `<div class="empty">${syncing ? 'Downloading your history. Stats appear here as it arrives.' : 'No listens yet. Tap Sync to download your history, or import a file in Settings.'}</div>`;
@@ -427,8 +446,8 @@ function homeView() {
     ${tile('Today', fmt(today))}
     ${tile('This week', fmt(thisWeek), pct(thisWeek, lastWeekSoFar).replace('previous', 'last week so far'))}
     ${tile('Daily average', fmt(Math.round(S.length / days)))}
-    ${tile('Current streak', st.cur + (st.cur === 1 ? ' day' : ' days'))}
-    ${tile('Longest streak', st.longest + ' days')}
+    ${tile('Current streak', st.cur + `<small>${st.cur === 1 ? 'day' : 'days'}</small>`)}
+    ${tile('Longest streak', st.longest + `<small>${st.longest === 1 ? 'day' : 'days'}</small>`)}
   </div>`;
 
   const last7 = slice(nowS() - 7 * DAY, nowS() + 1);
@@ -443,10 +462,10 @@ function homeView() {
     if (ps.length) otd.push([y, ps]);
   }
   h += `<h2>On this day</h2>`;
-  if (!otd.length) h += `<div class="card muted small">Nothing scrobbled on ${fmtDate(now, false)} in earlier years.</div>`;
+  if (!otd.length) h += `<div class="card"><div class="emptybox">Nothing played on ${fmtDate(now, false)} in earlier years.</div></div>`;
   for (const [y, ps] of otd) {
     const tt = topOf(ps, 'tracks').slice(0, 3);
-    h += `<div class="card"><b>${y}</b> <span class="muted small">· ${now.getFullYear() - y} year${now.getFullYear() - y > 1 ? 's' : ''} ago · ${fmt(ps.length)} listens</span>
+    h += `<div class="sechead">${y} · ${now.getFullYear() - y} year${now.getFullYear() - y > 1 ? 's' : ''} ago · ${fmt(ps.length)} listens</div><div class="card">
       <ul class="list">${tt.map(([k, n]) => { const [a, t] = k.split(SEP); return `<li class="item tap" data-artist="${esc(a)}">${thumb(imgForTrack(a, t), t)}<div class="txt"><div class="t1">${esc(t)}</div><div class="t2">${esc(a)}</div></div><span class="n">${n > 1 ? '×' + n : ''}</span></li>`; }).join('')}</ul></div>`;
   }
 
@@ -483,7 +502,7 @@ function chartsView() {
     const iso = d => d.toISOString().slice(0, 10);
     h += `<div class="row"><input type="date" id="from" value="${esc(state.from || iso(fromS(S[0].t)))}"><span class="muted">to</span><input type="date" id="to" value="${esc(state.to || iso(new Date()))}"></div>`;
   }
-  h += `<div class="muted small" style="margin:0 0 8px">${fmt(ps.length)} listens · ${fmt(rows.length)} ${state.chartKind}</div>`;
+  h += `<div class="mutednote">${fmt(ps.length)} listens · ${fmt(rows.length)} ${state.chartKind}</div>`;
   h += `<div class="card">${rankList(rows, state.chartKind, state.limit)}</div>`;
   if (rows.length > state.limit) h += `<button class="btn sec" id="more" style="width:100%">Show more</button>`;
   return h;
@@ -520,7 +539,7 @@ function reportsView() {
   const oldest = S.length ? fromS(S[0].t) : now;
   const canPrev = prevE > oldest;
   let h = `<div class="seg" data-set="repType">${['week', 'month', 'year'].map(k => `<button data-v="${k}" class="${state.repType === k ? 'on' : ''}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
-    <div class="navper"><button id="prevPer" ${canPrev ? '' : 'disabled'} aria-label="Previous">‹</button><b>${esc(label)}</b><button id="nextPer" ${state.repOff > 0 ? '' : 'disabled'} aria-label="Next">›</button></div>`;
+    <div class="navper"><button id="prevPer" ${canPrev ? '' : 'disabled'} aria-label="Previous">${ICON.left}</button><b>${esc(label)}</b><button id="nextPer" ${state.repOff > 0 ? '' : 'disabled'} aria-label="Next">${ICON.right}</button></div>`;
   if (!ps.length) return h + '<div class="empty">No listens in this period.</div>';
 
   const fs = getFirstSeen();
@@ -534,7 +553,7 @@ function reportsView() {
     ${tile('Artists', fmt(artists.length))}
     ${tile('New artists', fmt(newArtists.length), `<div class="d muted">first time ever</div>`)}
     ${tile('Different tracks', fmt(tracks))}
-    ${tile('Repeat plays', Math.round((1 - tracks / ps.length) * 100) + '%', `<div class="d muted">replays of a track already played this period</div>`)}
+    ${tile('Repeat plays', Math.round((1 - tracks / ps.length) * 100) + '%', `<div class="d muted">replays within the period</div>`)}
   </div>`;
 
   // timeline
@@ -556,25 +575,25 @@ function reportsView() {
     every = state.repType === 'month' ? 5 : 1;
     cap = 'Listens per day';
   }
-  h += `<h2>Activity</h2><div class="card">${barChart(vals, labs, tips, { every, caption: cap })}</div>`;
+  h += `<h2>Activity</h2><div class="card pad">${barChart(vals, labs, tips, { every, caption: cap })}</div>`;
 
   // listening clock
   const hours = new Array(24).fill(0);
   for (const p of ps) hours[fromS(p.t).getHours()]++;
   const peak = hours.indexOf(Math.max(...hours));
-  h += `<h2>Listening clock</h2><div class="card">${barChart(hours, hours.map((_, i) => String(i)), hours.map((v, i) => `${String(i).padStart(2, '0')}:00: ${fmt(v)} listens`), { every: 3, hl: peak, caption: `Busiest hour: ${String(peak).padStart(2, '0')}:00 to ${String((peak + 1) % 24).padStart(2, '0')}:00` })}</div>`;
+  h += `<h2>Listening clock</h2><div class="card pad">${barChart(hours, hours.map((_, i) => String(i)), hours.map((v, i) => `${String(i).padStart(2, '0')}:00: ${fmt(v)} listens`), { every: 3, hl: peak, caption: `Busiest hour: ${String(peak).padStart(2, '0')}:00 to ${String((peak + 1) % 24).padStart(2, '0')}:00` })}</div>`;
 
   if (state.repType !== 'week') {
     const dow = new Array(7).fill(0);
     for (const p of ps) dow[(fromS(p.t).getDay() + 6) % 7]++;
     const pk = dow.indexOf(Math.max(...dow));
-    h += `<h2>Day of the week</h2><div class="card">${barChart(dow, DOW, dow.map((v, i) => `${DOW[i]}: ${fmt(v)} listens`), { hl: pk, caption: `Busiest day: ${DOW[pk]}` })}</div>`;
+    h += `<h2>Day of the week</h2><div class="card pad">${barChart(dow, DOW, dow.map((v, i) => `${DOW[i]}: ${fmt(v)} listens`), { hl: pk, caption: `Busiest day: ${DOW[pk]}` })}</div>`;
   }
 
   h += `<h2>Top artists</h2><div class="card">${rankList(artists, 'artists', 5)}</div>`;
   h += `<h2>Top albums</h2><div class="card">${rankList(topOf(ps, 'albums'), 'albums', 5)}</div>`;
   h += `<h2>Top tracks</h2><div class="card">${rankList(topOf(ps, 'tracks'), 'tracks', 5)}</div>`;
-  h += `<h2>New discoveries</h2><div class="card">${newArtists.length ? rankList(newArtists, 'artists', 5) : '<div class="muted small">No new artists in this period.</div>'}</div>`;
+  h += `<h2>New discoveries</h2><div class="card">${newArtists.length ? rankList(newArtists, 'artists', 5) : '<div class="emptybox">No new artists in this period.</div>'}</div>`;
   return h;
 }
 
@@ -582,19 +601,19 @@ function artistView(a) {
   const ps = S.filter(p => p.a === a);
   const all = topOf(S, 'artists');
   const rank = all.findIndex(([k]) => k === a) + 1;
-  let h = `<button class="back" id="back">‹ Back</button>`;
+  let h = '';
   if (!ps.length) return h + '<div class="empty">No listens for this artist.</div>';
   const u = imgForArtist(a);
-  h += `<div class="hero">${u ? `<img src="${esc(u)}" alt="">` : `<div class="ph"></div>`}<div><h2>${esc(a)}</h2>
-    <div class="muted small">#${rank} all time</div></div></div>`;
+  h += `<div class="hero">${u ? `<img src="${esc(u)}" alt="">` : `<div class="ph"></div>`}<h1>${esc(a)}</h1>
+    <div class="muted small">#${rank} of all time</div></div>`;
   const last30 = ps.filter(p => p.t >= nowS() - 30 * DAY).length;
   h += `<div class="tiles">${tile('Listens', fmt(ps.length))}${tile('Last 30 days', fmt(last30))}
-    ${tile('First listen', fmtDate(fromS(ps[0].t)))}${tile('Last listen', ago(ps[ps.length - 1].t))}</div>`;
+    ${tile('First listen', fmtDate(fromS(ps[0].t), false) + `<small>${fromS(ps[0].t).getFullYear()}</small>`)}${tile('Last listen', ago(ps[ps.length - 1].t))}</div>`;
   const y0 = fromS(S[0].t).getFullYear(), y1 = new Date().getFullYear();
   const years = [], vals = [];
   for (let y = y0; y <= y1; y++) { years.push(y); vals.push(0); }
   for (const p of ps) vals[fromS(p.t).getFullYear() - y0]++;
-  h += `<h2>Listens per year</h2><div class="card">${barChart(vals, years.map(y => "'" + String(y).slice(2)), vals.map((v, i) => `${years[i]}: ${fmt(v)} listens`), { every: Math.max(1, Math.ceil(years.length / 8)) })}</div>`;
+  h += `<h2>Listens per year</h2><div class="card pad">${barChart(vals, years.map(y => "'" + String(y).slice(2)), vals.map((v, i) => `${years[i]}: ${fmt(v)} listens`), { every: Math.max(1, Math.ceil(years.length / 8)) })}</div>`;
   h += `<h2>Top tracks</h2><div class="card">${rankList(topOf(ps, 'tracks'), 'tracks', 10)}</div>`;
   h += `<h2>Top albums</h2><div class="card">${rankList(topOf(ps, 'albums'), 'albums', 5)}</div>`;
   return h;
@@ -604,31 +623,36 @@ function settingsView() {
   const setup = !cfg.user;
   let h = '';
   if (setup) {
-    h += `<div class="card"><h2 style="margin-top:0">Welcome</h2><p class="muted small">This app reads your listening history from ListenBrainz and works out your stats on this phone. All you need is your ListenBrainz username.</p></div>`;
+    h += `<p class="mutednote" style="font-size:15px">This app reads your listening history from ListenBrainz and works out your stats on this phone. All you need is your ListenBrainz username.</p>`;
   }
-  h += `<div class="card"><label class="field"><span>ListenBrainz username</span><input id="user" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(cfg.user)}"></label>
-    <label class="field"><span>User token (optional)</span><input id="token" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc(cfg.token)}" placeholder="Only needed if downloads get rate limited"></label>
+  h += `<div class="sechead">ListenBrainz account</div><div class="card">
+    <div class="cell"><label for="user">Username</label><input id="user" autocomplete="username" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Required" value="${esc(cfg.user)}"></div>
+    <div class="cell"><label for="token">User token</label><input id="token" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Optional" value="${esc(cfg.token)}"></div>
+    <button class="cell primary" id="saveAcct">${setup ? 'Connect and Download History' : 'Save'}</button></div>
     <div id="setErr" class="err"></div>
-    <button class="btn" id="saveAcct">${setup ? 'Connect and download history' : 'Save'}</button></div>`;
+    <div class="secfoot">The token is only needed if downloads get rate limited. Find it at listenbrainz.org/settings.</div>`;
   if (setup) return h;
 
-  h += `<h2>Appearance</h2><div class="card">
-    <div class="seg" data-set="theme">${[['dark', 'Dark'], ['light', 'Light'], ['system', 'Match iPhone']].map(([k, l]) => `<button data-v="${k}" class="${cfg.theme === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-    <div class="muted small" style="margin-bottom:8px">Accent colour</div>
-    <div class="swatches">${ACCENTS.map(c => `<button data-accent="${c}" class="${cfg.accent === c ? 'on' : ''}" style="background:${c}" aria-label="Accent ${c}"></button>`).join('')}</div></div>`;
+  const themes = [['system', 'Automatic'], ['light', 'Light'], ['dark', 'Dark']];
+  h += `<div class="sechead">Appearance</div><div class="card pad">
+    <div class="seg" data-set="theme" style="margin-bottom:4px">${themes.map(([k, l]) => `<button data-v="${k}" class="${cfg.theme === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div class="swatches">${ACCENTS.map(c => `<button data-accent="${c}" class="${cfg.accent === c ? 'on' : ''}" style="background:${c || 'var(--accent-default, #0a84ff)'}" aria-label="Accent colour ${c || 'blue'}"></button>`).join('')}</div></div>`;
 
-  h += `<h2>Your data</h2><div class="card small">
-    <p class="muted" style="margin-top:0">${fmt(S.length)} listens stored on this phone.${S.length ? ` Oldest ${fmtDate(fromS(S[0].t))}.` : ''}<span id="lastSync"></span></p>
-    <div class="row"><button class="btn sec" id="export">Export CSV</button><button class="btn sec" id="resync">Re-download everything</button></div>
-    <div class="row"><button class="btn danger" id="wipe">Remove data and sign out</button></div></div>`;
-  h += `<h2>Import a history file</h2><div class="card small">
-    <p class="muted" style="margin-top:0">Add older listens from a file, such as a Last.fm export (CSV or JSON) or a ListenBrainz export. Duplicates are skipped. Re-downloading everything removes imported listens, so import again afterwards.</p>
-    <label class="btn sec" style="display:inline-block">Choose file<input type="file" id="importFile" accept=".csv,.json,.jsonl,.txt,text/csv,application/json" hidden></label>
-    <div id="importMsg" class="muted" style="margin-top:8px"></div></div>`;
-  h += `<p class="muted small" style="text-align:center">Listening data from ListenBrainz. Cover art from the Cover Art Archive.</p>`;
+  h += `<div class="sechead">Your data</div><div class="card">
+    <div class="cell"><span class="lab">Listens on this iPhone</span><span class="val">${fmt(S.length)}</span></div>
+    ${S.length ? `<div class="cell"><span class="lab">Oldest listen</span><span class="val">${fmtDate(fromS(S[0].t))}</span></div>` : ''}
+    <div class="cell"><span class="lab">Last synced</span><span class="val" id="lastSync">Never</span></div></div>
+  <div class="card" style="margin-top:16px">
+    <button class="cell" id="export">Export as CSV</button>
+    <label class="cell">Import History File…<input type="file" id="importFile" accept=".csv,.json,.jsonl,.txt,text/csv,application/json" hidden></label>
+    <button class="cell" id="resync">Re-download Everything</button></div>
+  <div id="importMsg" class="secfoot"></div>
+  <div class="secfoot">Import adds older listens from a Last.fm export (CSV or JSON) or a ListenBrainz export. Duplicates are skipped. Re-downloading removes imported listens, so import again afterwards.</div>
+  <div class="card" style="margin-top:24px"><button class="cell danger" id="wipe">Remove Data and Sign Out</button></div>`;
+  h += `<p class="secfoot" style="text-align:center;margin-top:24px">Listening data from ListenBrainz. Cover art from the Cover Art Archive.</p>`;
   idbGet('meta', 'sync').then(st => {
     const el = document.getElementById('lastSync');
-    if (el && st && st.lastSync) el.textContent = ' Last synced ' + ago(Math.floor(st.lastSync / 1000)) + '.';
+    if (el && st && st.lastSync) el.textContent = ago(Math.floor(st.lastSync / 1000));
   });
   return h;
 }
@@ -763,7 +787,7 @@ document.addEventListener('click', async e => {
     if (state.stack[state.stack.length - 1] !== a) state.stack.push(a);
     render(); window.scrollTo(0, 0); return;
   }
-  const id = e.target.id;
+  const id = (e.target.closest('button[id]') || e.target).id;
   if (id === 'back') { state.stack.pop(); render(); return; }
   if (id === 'more') { state.limit += 50; render(); return; }
   if (id === 'prevPer') { state.repOff++; render(); return; }
