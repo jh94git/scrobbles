@@ -88,12 +88,21 @@ let S = [];            // plays sorted by t ascending: {k,t,a,l,n}
 let keys = new Set();
 let art = new Map();   // "artist\u0001album" -> image url
 let firstSeen = null;  // artist -> first timestamp (lazy)
+let amb = new Map();   // artist name -> MusicBrainz artist id ('' = looked up, none found)
+let ambDirty = false;
+async function saveAmb() {
+  if (!ambDirty) return;
+  ambDirty = false;
+  await idbPut('meta', [{ k: 'amb', m: [...amb] }]);
+}
 
 async function loadAll() {
   S = await idbAll('plays');
   S.sort((x, y) => x.t - y.t);
   keys = new Set(S.map(p => p.k));
   art = new Map((await idbAll('art')).map(r => [r.k, r.u]));
+  const am = await idbGet('meta', 'amb');
+  amb = new Map(am ? am.m : []);
   firstSeen = null;
 }
 function addPlays(rows) {
@@ -117,22 +126,30 @@ function getFirstSeen() {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 class ApiError extends Error { constructor(code, msg) { super(msg); this.code = code; } }
 
-async function api(path, params = {}, { token = cfg.token } = {}) {
+async function api(path, params = {}, { token = cfg.token, body = null, base = API, notFound = 'That ListenBrainz username was not found.' } = {}) {
   const qs = new URLSearchParams(params).toString();
   const headers = token ? { Authorization: 'Token ' + token } : {};
+  if (body) headers['Content-Type'] = 'application/json';
   let lastErr;
   for (let attempt = 0; attempt < 6; attempt++) {
     let wait = 1000 * 2 ** attempt;
     try {
-      const r = await fetch(API + path + (qs ? '?' + qs : ''), { headers });
+      const r = await fetch(base + path + (qs ? '?' + qs : ''), body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers });
       const left = +r.headers.get('X-RateLimit-Remaining');
       const resetIn = +r.headers.get('X-RateLimit-Reset-In');
       if (r.ok) {
         // slow down politely as we near the rate limit
         if (r.headers.has('X-RateLimit-Remaining') && left < 3 && resetIn) await sleep((resetIn + 1) * 1000);
-        return await r.json();
+        if (r.status === 204) return null;
+        const txt = await r.text();
+        return txt ? JSON.parse(txt) : null;
       }
-      if (r.status === 404) throw new ApiError(404, 'That ListenBrainz username was not found.');
+      if (r.status === 404) throw new ApiError(404, notFound);
+      if (r.status === 400) {
+        let m = 'ListenBrainz could not handle that request.';
+        try { const j = await r.json(); if (j && j.error) m = j.error; } catch (_) { /* keep default */ }
+        throw new ApiError(400, m);
+      }
       if (r.status === 401) throw new ApiError(401, 'That ListenBrainz user token is not valid. Copy it again from listenbrainz.org/settings, or leave it blank.');
       if (r.status === 429) { wait = ((resetIn || 10) + 1) * 1000; lastErr = new Error('ListenBrainz is rate limiting requests. Try again in a minute.'); }
       else lastErr = new Error('ListenBrainz returned HTTP ' + r.status);
@@ -166,6 +183,8 @@ function parseListens(listens) {
     plays.push(p);
     const u = coverUrl(md.mbid_mapping);
     if (u && p.l) arts.push({ k: p.a + SEP + p.l, u });
+    const mb = (md.mbid_mapping && md.mbid_mapping.artist_mbids) || (md.additional_info && md.additional_info.artist_mbids);
+    if (mb && mb[0] && !amb.has(p.a)) { amb.set(p.a, mb[0]); ambDirty = true; }
   }
   return { plays, arts };
 }
@@ -250,6 +269,7 @@ async function sync({ quiet = false } = {}) {
       st.lastSync = Date.now(); st.since = now;
     }
     await idbPut('meta', [st]);
+    await saveAmb();
     hideProgress();
     render();
   } catch (e) {
@@ -354,7 +374,8 @@ function rankList(rows, kind, limit, withImg = true) {
     const t2 = kind === 'artists' ? '' : a;
     let u = null;
     if (withImg) u = kind === 'artists' ? imgForArtist(a) : kind === 'albums' ? artFor(kind, k) : imgForTrack(a, x);
-    return `<li class="item tap" data-artist="${esc(a)}">
+    const t = kind === 'artists' ? 'artist' : kind === 'albums' ? 'album' : 'track';
+    return `<li class="item tap" data-t="${t}" data-a="${esc(a)}" data-x="${esc(x || '')}">
       <span class="rank">${i + 1}</span>${withImg ? thumb(u, t1) : ''}
       <div class="txt"><div class="t1">${esc(t1)}</div>${t2 ? `<div class="t2">${esc(t2)}</div>` : ''}
       <div class="bar" style="width:${(n / max * 100).toFixed(1)}%"></div></div>
@@ -401,28 +422,34 @@ const view = () => document.getElementById('view');
 function render() {
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === state.tab));
   if (!cfg.user) { state.tab = 'settings'; }
-  const artist = state.stack[state.stack.length - 1];
+  const page = state.stack[state.stack.length - 1];
   const scrollY = window.scrollY;
+  asyncJobs.length = 0;
   let html;
-  if (artist) html = artistView(artist);
+  if (page) html = pageView(page);
   else if (state.tab === 'home') html = homeView();
   else if (state.tab === 'charts') html = chartsView();
+  else if (state.tab === 'discover') html = discoverView();
   else if (state.tab === 'reports') html = reportsView();
   else html = settingsView();
-  const names = { home: 'Scrobbles', charts: 'Charts', reports: 'Reports', settings: 'Settings' };
-  const title = artist || names[state.tab];
-  view().innerHTML = (artist ? '' : `<h1 class="large">${esc(title)}</h1>`) + html;
+  const names = { home: 'Scrobbles', charts: 'Charts', discover: 'Discover', reports: 'Reports', settings: 'Settings' };
+  const title = page ? pageTitle(page) : names[state.tab];
+  view().innerHTML = (page && page.t !== 'list' && page.t !== 'pl' ? '' : `<h1 class="large">${esc(title)}</h1>`) + html;
   document.getElementById('title').textContent = title;
   const back = document.getElementById('back');
-  back.hidden = !artist;
-  document.getElementById('backLabel').textContent = state.stack.length > 1 ? state.stack[state.stack.length - 2] : names[state.tab];
+  back.hidden = !page;
+  const prev = state.stack[state.stack.length - 2];
+  const bl = prev ? pageTitle(prev) : names[state.tab];
+  document.getElementById('backLabel').textContent = bl.length > 14 ? 'Back' : bl;
   if (syncing) window.scrollTo(0, scrollY);
   updateNavBar();
+  runAsyncJobs();
 }
 
 function updateNavBar() {
-  const artist = state.stack.length > 0;
-  document.getElementById('top').classList.toggle('scrolled', artist ? window.scrollY > 200 : window.scrollY > 36);
+  const p = state.stack[state.stack.length - 1];
+  const hero = p && p.t !== 'list' && p.t !== 'pl';
+  document.getElementById('top').classList.toggle('scrolled', hero ? window.scrollY > 200 : window.scrollY > 36);
 }
 window.addEventListener('scroll', updateNavBar, { passive: true });
 
@@ -466,11 +493,11 @@ function homeView() {
   for (const [y, ps] of otd) {
     const tt = topOf(ps, 'tracks').slice(0, 3);
     h += `<div class="sechead">${y} · ${now.getFullYear() - y} year${now.getFullYear() - y > 1 ? 's' : ''} ago · ${fmt(ps.length)} listens</div><div class="card">
-      <ul class="list">${tt.map(([k, n]) => { const [a, t] = k.split(SEP); return `<li class="item tap" data-artist="${esc(a)}">${thumb(imgForTrack(a, t), t)}<div class="txt"><div class="t1">${esc(t)}</div><div class="t2">${esc(a)}</div></div><span class="n">${n > 1 ? '×' + n : ''}</span></li>`; }).join('')}</ul></div>`;
+      <ul class="list">${tt.map(([k, n]) => { const [a, t] = k.split(SEP); return `<li class="item tap" data-t="track" data-a="${esc(a)}" data-x="${esc(t)}">${thumb(imgForTrack(a, t), t)}<div class="txt"><div class="t1">${esc(t)}</div><div class="t2">${esc(a)}</div></div><span class="n">${n > 1 ? '×' + n : ''}</span></li>`; }).join('')}</ul></div>`;
   }
 
   const recent = S.slice(-15).reverse();
-  h += `<h2>Recent listens</h2><div class="card"><ul class="list">${recent.map(p => `<li class="item tap" data-artist="${esc(p.a)}">${thumb(art.get(p.a + SEP + p.l), p.n)}<div class="txt"><div class="t1">${esc(p.n)}</div><div class="t2">${esc(p.a)}${p.l ? ' · ' + esc(p.l) : ''}</div></div><span class="n">${ago(p.t)}</span></li>`).join('')}</ul></div>`;
+  h += `<h2>Recent listens</h2><div class="card"><ul class="list">${recent.map(p => `<li class="item tap" data-t="track" data-a="${esc(p.a)}" data-x="${esc(p.n)}">${thumb(art.get(p.a + SEP + p.l), p.n)}<div class="txt"><div class="t1">${esc(p.n)}</div><div class="t2">${esc(p.a)}${p.l ? ' · ' + esc(p.l) : ''}</div></div><span class="n">${ago(p.t)}</span></li>`).join('')}</ul></div>`;
   return h;
 }
 
@@ -538,7 +565,9 @@ function reportsView() {
   const prevCount = slice(toS(prevS), inProgress ? toS(prevS) + elapsed : toS(prevE)).length;
   const oldest = S.length ? fromS(S[0].t) : now;
   const canPrev = prevE > oldest;
-  let h = `<div class="seg" data-set="repType">${['week', 'month', 'year'].map(k => `<button data-v="${k}" class="${state.repType === k ? 'on' : ''}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>
+  const segs = `<div class="seg" data-set="repType">${['week', 'month', 'year', 'eras'].map(k => `<button data-v="${k}" class="${state.repType === k ? 'on' : ''}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div>`;
+  if (state.repType === 'eras') return segs + erasView();
+  let h = segs + `
     <div class="navper"><button id="prevPer" ${canPrev ? '' : 'disabled'} aria-label="Previous">${ICON.left}</button><b>${esc(label)}</b><button id="nextPer" ${state.repOff > 0 ? '' : 'disabled'} aria-label="Next">${ICON.right}</button></div>`;
   if (!ps.length) return h + '<div class="empty">No listens in this period.</div>';
 
@@ -594,28 +623,6 @@ function reportsView() {
   h += `<h2>Top albums</h2><div class="card">${rankList(topOf(ps, 'albums'), 'albums', 5)}</div>`;
   h += `<h2>Top tracks</h2><div class="card">${rankList(topOf(ps, 'tracks'), 'tracks', 5)}</div>`;
   h += `<h2>New discoveries</h2><div class="card">${newArtists.length ? rankList(newArtists, 'artists', 5) : '<div class="emptybox">No new artists in this period.</div>'}</div>`;
-  return h;
-}
-
-function artistView(a) {
-  const ps = S.filter(p => p.a === a);
-  const all = topOf(S, 'artists');
-  const rank = all.findIndex(([k]) => k === a) + 1;
-  let h = '';
-  if (!ps.length) return h + '<div class="empty">No listens for this artist.</div>';
-  const u = imgForArtist(a);
-  h += `<div class="hero">${u ? `<img src="${esc(u)}" alt="">` : `<div class="ph"></div>`}<h1>${esc(a)}</h1>
-    <div class="muted small">#${rank} of all time</div></div>`;
-  const last30 = ps.filter(p => p.t >= nowS() - 30 * DAY).length;
-  h += `<div class="tiles">${tile('Listens', fmt(ps.length))}${tile('Last 30 days', fmt(last30))}
-    ${tile('First listen', fmtDate(fromS(ps[0].t), false) + `<small>${fromS(ps[0].t).getFullYear()}</small>`)}${tile('Last listen', ago(ps[ps.length - 1].t))}</div>`;
-  const y0 = fromS(S[0].t).getFullYear(), y1 = new Date().getFullYear();
-  const years = [], vals = [];
-  for (let y = y0; y <= y1; y++) { years.push(y); vals.push(0); }
-  for (const p of ps) vals[fromS(p.t).getFullYear() - y0]++;
-  h += `<h2>Listens per year</h2><div class="card pad">${barChart(vals, years.map(y => "'" + String(y).slice(2)), vals.map((v, i) => `${years[i]}: ${fmt(v)} listens`), { every: Math.max(1, Math.ceil(years.length / 8)) })}</div>`;
-  h += `<h2>Top tracks</h2><div class="card">${rankList(topOf(ps, 'tracks'), 'tracks', 10)}</div>`;
-  h += `<h2>Top albums</h2><div class="card">${rankList(topOf(ps, 'albums'), 'albums', 5)}</div>`;
   return h;
 }
 
@@ -741,6 +748,7 @@ async function importFile(file) {
     const parsed = parseImport(await file.text());
     if (!parsed.plays.length) throw new Error('No listens found in this file.');
     const fresh = await savePlays(parsed);
+    await saveAmb();
     render();
     const m = document.getElementById('importMsg');
     if (m) m.textContent = `Added ${fmt(fresh.length)} listens (${fmt(parsed.plays.length - fresh.length)} were already here).`;
@@ -781,14 +789,14 @@ document.addEventListener('click', async e => {
   }
   const sw = e.target.closest('[data-accent]');
   if (sw) { cfg.set('accent', sw.dataset.accent); applyTheme(); render(); return; }
-  const it = e.target.closest('.item.tap');
+  const it = e.target.closest('.tap');
   if (it) {
-    const a = it.dataset.artist;
-    if (state.stack[state.stack.length - 1] !== a) state.stack.push(a);
-    render(); window.scrollTo(0, 0); return;
+    const d = it.dataset;
+    openPage({ t: d.t || 'artist', a: d.a || '', x: d.x || '', m: d.m || '' });
+    return;
   }
   const id = (e.target.closest('button[id]') || e.target).id;
-  if (id === 'back') { state.stack.pop(); render(); return; }
+  if (id === 'back') { const p = state.stack.pop(); render(); window.scrollTo(0, (p && p.y) || 0); return; }
   if (id === 'more') { state.limit += 50; render(); return; }
   if (id === 'prevPer') { state.repOff++; render(); return; }
   if (id === 'nextPer') { state.repOff = Math.max(0, state.repOff - 1); render(); return; }
@@ -842,11 +850,19 @@ document.addEventListener('visibilitychange', () => {
 });
 matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
 
+function openPage(p) {
+  const cur = state.stack[state.stack.length - 1];
+  if (cur && cur.t === p.t && cur.a === p.a && cur.x === p.x) return;
+  p.y = window.scrollY; // where to return to
+  state.stack.push(p);
+  render(); window.scrollTo(0, 0);
+}
+
 /* ---------- start ---------- */
-(async function start() {
+document.addEventListener('DOMContentLoaded', async function start() {
   applyTheme();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   await loadAll();
   render();
   if (cfg.user) sync({ quiet: true });
-})();
+});
