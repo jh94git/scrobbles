@@ -83,9 +83,9 @@ function libCounts() {
 const playsOfArtist = name => libCounts().artists.get(String(name).toLowerCase()) || 0;
 const heardTrack = (a, n) => libCounts().heard.has(String(a).toLowerCase() + SEP + norm(n));
 
-function row({ img, label, t1, t2, right = '', tap = null }) {
+function row({ img, label, t1, t2, right = '', tap = null, badge = '' }) {
   const attrs = tap ? ` class="item tap" data-t="${tap.t}" data-a="${esc(tap.a)}" data-x="${esc(tap.x || '')}" data-m="${esc(tap.m || '')}"` : ' class="item"';
-  return `<li${attrs}>${thumb(img, label || t1)}<div class="txt"><div class="t1">${esc(t1)}</div>${t2 ? `<div class="t2">${esc(t2)}</div>` : ''}</div>${right ? `<span class="n">${right}</span>` : ''}${tap ? ICON.chev : ''}</li>`;
+  return `<li${attrs}>${thumb(img, label || t1)}<div class="txt"><div class="t1">${badge ? `<span class="badge">${esc(badge)}</span>` : ''}${esc(t1)}</div>${t2 ? `<div class="t2">${esc(t2)}</div>` : ''}</div>${right ? `<span class="n">${right}</span>` : ''}${tap ? ICON.chev : ''}</li>`;
 }
 const list = rows => `<ul class="list">${rows.join('')}</ul>`;
 const yearBars = ps => {
@@ -109,7 +109,10 @@ function hero(img, title, sub, link) {
 const artistLink = a => `<button class="herolink tap" data-t="artist" data-a="${esc(a)}">${esc(a)}</button>`;
 
 /* ---------- pages ---------- */
+const pageHasHero = p => p.t === 'artist' || p.t === 'album' || p.t === 'track';
 function pageTitle(p) {
+  if (p.t === 'taste') return 'Your Taste';
+  if (p.t === 'milestones') return 'Milestones';
   if (p.t === 'list') return (SMART[p.x] || {}).name || 'Playlist';
   if (p.t === 'album' || p.t === 'track') return p.x;
   return p.a;
@@ -119,6 +122,8 @@ function pageView(p) {
   if (p.t === 'track') return trackView(p.a, p.x);
   if (p.t === 'list') return smartView(p.x);
   if (p.t === 'pl') return lbPlaylistView(p.x, p.a);
+  if (p.t === 'taste') return tasteView();
+  if (p.t === 'milestones') return milestonesView();
   return artistView(p.a, p.m);
 }
 
@@ -163,7 +168,7 @@ async function similarArtists(a, m) {
     return row({
       img: (n && imgForArtist(s.name)) || caa(rel.caa_release_mbid, rel.caa_id), t1: s.name,
       t2: n ? `You've played ${fmt(n)} time${n > 1 ? 's' : ''}` : `New to you${md.recording && md.recording.name ? ' · try “' + md.recording.name + '”' : ''}`,
-      tap: { t: 'artist', a: s.name, m: s.mbid },
+      tap: { t: 'artist', a: s.name, m: s.mbid }, badge: plexHasArtist(s.name) ? 'In Plex' : '',
     });
   }));
 }
@@ -177,6 +182,7 @@ async function popularTracks(a, m, known) {
   return list(rows.map(r => row({
     img: caa(r.caa_release_mbid, r.caa_id), t1: r.recording_name,
     t2: [r.release_name, r.total_user_count ? fmt(r.total_user_count) + ' listeners' : ''].filter(Boolean).join(' · '),
+    badge: plexBadge(a, r.release_name),
   })));
 }
 
@@ -437,7 +443,7 @@ function jspfRows(tracks) {
     const heard = a && tr.title && heardTrack(a, tr.title);
     return row({
       img: caa(md.caa_release_mbid, md.caa_id), t1: tr.title || 'Unknown track',
-      t2: [a, tr.album].filter(Boolean).join(' · '), right: heard ? 'Heard' : '',
+      t2: [a, tr.album].filter(Boolean).join(' · '), right: heard ? 'Heard' : '', badge: plexBadge(a, tr.album),
       tap: a ? { t: 'artist', a, m: am } : null,
     });
   });
@@ -464,7 +470,7 @@ async function recommended() {
     if (heardTrack(a, md.recording.name)) continue;
     const rel = md.release || {};
     const am = md.artist && md.artist.artists && md.artist.artists[0] && md.artist.artists[0].artist_mbid;
-    rows.push(row({ img: caa(rel.caa_release_mbid, rel.caa_id), t1: md.recording.name, t2: [a, rel.name].filter(Boolean).join(' · '), tap: { t: 'artist', a, m: am || '' } }));
+    rows.push(row({ img: caa(rel.caa_release_mbid, rel.caa_id), t1: md.recording.name, t2: [a, rel.name].filter(Boolean).join(' · '), tap: { t: 'artist', a, m: am || '' }, badge: plexBadge(a, rel.name) }));
     if (rows.length >= 20) break;
   }
   return rows.length ? list(rows) : '<div class="emptybox">You\'ve already heard everything recommended right now. Check back next week.</div>';
@@ -482,7 +488,7 @@ async function freshReleases() {
     img: caa(r.caa_release_mbid, r.caa_id), t1: r.release_name,
     t2: [r.artist_credit_name, r.release_group_primary_type].filter(Boolean).join(' · '),
     right: (r.release_date > today ? 'Out ' : '') + fmtRel(r.release_date),
-    tap: { t: 'artist', a: r.artist_credit_name, m: (r.artist_mbids || [])[0] || '' },
+    tap: { t: 'artist', a: r.artist_credit_name, m: (r.artist_mbids || [])[0] || '' }, badge: plexBadge(r.artist_credit_name, r.release_name),
   });
   let h = '';
   if (upcoming.length) h += `<div class="subhead">Coming soon</div>${list(upcoming.slice(0, 10).map(mk))}`;
@@ -500,7 +506,7 @@ async function missingTracks() {
     if (!mbid) continue;
     const recs = await api('/popularity/top-recordings-for-artist/' + mbid, {}, { notFound: '' }).catch(() => []) || [];
     for (const r of recs.filter(r => !heardTrack(a, r.recording_name)).slice(0, 2))
-      rows.push(row({ img: caa(r.caa_release_mbid, r.caa_id), t1: r.recording_name, t2: `${a}${r.release_name ? ' · ' + r.release_name : ''}`, tap: { t: 'artist', a, m: mbid } }));
+      rows.push(row({ img: caa(r.caa_release_mbid, r.caa_id), t1: r.recording_name, t2: `${a}${r.release_name ? ' · ' + r.release_name : ''}`, tap: { t: 'artist', a, m: mbid }, badge: plexBadge(a, r.release_name) }));
   }
   return rows.length ? list(rows) : '<div class="emptybox">You\'ve heard the most popular tracks of all your current favourites.</div>';
 }
@@ -519,7 +525,7 @@ async function byColour(hex) {
   if (!rs.length) return '<div class="emptybox">No covers found for that colour.</div>';
   return `<div class="covers">${rs.map(r => {
     const u = caa(r.release_mbid, r.caa_id);
-    return `<div class="cover tap" data-t="artist" data-a="${esc(r.artist_name || '')}">${u ? `<img loading="lazy" src="${esc(u)}" alt="">` : '<div class="ph"></div>'}<b>${esc(r.release_name || '')}</b><span>${esc(r.artist_name || '')}</span></div>`;
+    return `<div class="cover tap" data-t="artist" data-a="${esc(r.artist_name || '')}">${u ? `<img loading="lazy" src="${esc(u)}" alt="">` : '<div class="ph"></div>'}${plexBadge(r.artist_name, r.release_name) ? '<i class="badge">In Plex</i>' : ''}<b>${esc(r.release_name || '')}</b><span>${esc(r.artist_name || '')}</span></div>`;
   }).join('')}</div>`;
 }
 

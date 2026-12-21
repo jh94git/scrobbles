@@ -103,6 +103,7 @@ async function loadAll() {
   art = new Map((await idbAll('art')).map(r => [r.k, r.u]));
   const am = await idbGet('meta', 'amb');
   amb = new Map(am ? am.m : []);
+  await loadExtras();
   firstSeen = null;
 }
 function addPlays(rows) {
@@ -434,7 +435,7 @@ function render() {
   else html = settingsView();
   const names = { home: 'Scrobbles', charts: 'Charts', discover: 'Discover', reports: 'Reports', settings: 'Settings' };
   const title = page ? pageTitle(page) : names[state.tab];
-  view().innerHTML = (page && page.t !== 'list' && page.t !== 'pl' ? '' : `<h1 class="large">${esc(title)}</h1>`) + html;
+  view().innerHTML = (page && pageHasHero(page) ? '' : `<h1 class="large">${esc(title)}</h1>`) + html;
   document.getElementById('title').textContent = title;
   const back = document.getElementById('back');
   back.hidden = !page;
@@ -448,7 +449,7 @@ function render() {
 
 function updateNavBar() {
   const p = state.stack[state.stack.length - 1];
-  const hero = p && p.t !== 'list' && p.t !== 'pl';
+  const hero = p && pageHasHero(p);
   document.getElementById('top').classList.toggle('scrolled', hero ? window.scrollY > 200 : window.scrollY > 36);
 }
 window.addEventListener('scroll', updateNavBar, { passive: true });
@@ -477,6 +478,7 @@ function homeView() {
     ${tile('Longest streak', st.longest + `<small>${st.longest === 1 ? 'day' : 'days'}</small>`)}
   </div>`;
 
+  h += funGridHtml();
   const last7 = slice(nowS() - 7 * DAY, nowS() + 1);
   h += `<h2>Top artists, last 7 days</h2><div class="card">${rankList(topOf(last7, 'artists'), 'artists', 5)}</div>`;
 
@@ -645,6 +647,7 @@ function settingsView() {
     <div class="seg" data-set="theme" style="margin-bottom:4px">${themes.map(([k, l]) => `<button data-v="${k}" class="${cfg.theme === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <div class="swatches">${ACCENTS.map(c => `<button data-accent="${c}" class="${cfg.accent === c ? 'on' : ''}" style="background:${c || 'var(--accent-default, #0a84ff)'}" aria-label="Accent colour ${c || 'blue'}"></button>`).join('')}</div></div>`;
 
+  h += plexSettingsHtml();
   h += `<div class="sechead">Your data</div><div class="card">
     <div class="cell"><span class="lab">Listens on this iPhone</span><span class="val">${fmt(S.length)}</span></div>
     ${S.length ? `<div class="cell"><span class="lab">Oldest listen</span><span class="val">${fmtDate(fromS(S[0].t))}</span></div>` : ''}
@@ -851,6 +854,7 @@ document.addEventListener('visibilitychange', () => {
 matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
 
 function openPage(p) {
+  if (p.t === 'wrapped') { openWrapped(+p.x || undefined); return; }
   const cur = state.stack[state.stack.length - 1];
   if (cur && cur.t === p.t && cur.a === p.a && cur.x === p.x) return;
   p.y = window.scrollY; // where to return to

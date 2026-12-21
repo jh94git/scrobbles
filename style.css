@@ -234,3 +234,44 @@ nav#tabs button.on svg .hole { fill: var(--surface); stroke: var(--surface); }
 .cover span { color: var(--text-2); margin-top: 0; }
 .hero .ph { display: flex; align-items: center; justify-content: center; font-size: 64px; font-weight: 700; color: var(--text-2); }
 .smart.none { opacity: .45; }
+
+/* ---------- badges ---------- */
+.badge { display: inline-block; font: 600 11px/1 -apple-system, sans-serif; letter-spacing: .2px; color: #fff; background: #e5a00d; border-radius: 4px; padding: 3px 5px; margin-right: 6px; vertical-align: 2px; font-style: normal; }
+.cover { position: relative; }
+.cover i.badge { position: absolute; top: 6px; left: 6px; }
+
+/* ---------- Wrapped story ---------- */
+#story { position: fixed; inset: 0; z-index: 100; color: #fff; display: flex; flex-direction: column;
+  padding: calc(var(--safe-top) + 10px) 22px calc(var(--safe-bottom) + 16px); -webkit-user-select: none; user-select: none; }
+#story.darktext { color: #1c1c1e; }
+#story[hidden] { display: none; }
+.sprog { display: flex; gap: 4px; }
+.sprog i { flex: 1; height: 3px; border-radius: 2px; background: currentColor; opacity: .3; }
+.sprog i.done, .sprog i.on { opacity: .95; }
+.sclose { position: absolute; top: calc(var(--safe-top) + 22px); right: 14px; background: rgba(0,0,0,.25); color: #fff; border: 0; width: 34px; height: 34px; border-radius: 50%; font-size: 15px; }
+.syears { display: flex; gap: 6px; margin-top: 44px; overflow-x: auto; }
+.syears button { flex: none; border: 0; border-radius: 14px; padding: 5px 12px; background: rgba(255,255,255,.18); color: inherit; font-size: 14px; }
+.syears button.on { background: #fff; color: #000; font-weight: 600; }
+.sbody { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+.kicker { font-size: 20px; font-weight: 600; opacity: .85; }
+.big { font: 800 96px/1 var(--round); letter-spacing: -2px; margin: 6px 0; }
+.big2 { font-size: 40px; font-weight: 800; line-height: 1.05; letter-spacing: -0.5px; margin: 10px 0; }
+.sline { font-size: 19px; line-height: 1.35; opacity: .92; margin: 8px 0; }
+.sline.small { font-size: 14px; }
+.sart { width: 62%; max-width: 280px; aspect-ratio: 1; object-fit: cover; border-radius: 10px; box-shadow: 0 16px 40px rgba(0,0,0,.4); margin: 18px 0 6px; }
+.slist { list-style: none; padding: 0; margin: 18px 0 0; }
+.slist li { display: flex; align-items: baseline; gap: 12px; font-size: 22px; font-weight: 700; padding: 9px 0; border-bottom: 1px solid rgba(255,255,255,.18); }
+.darktext .slist li { border-bottom-color: rgba(0,0,0,.15); }
+.slist li span { width: 22px; opacity: .6; font: 700 20px var(--round); }
+.slist li small { display: block; font-size: 15px; font-weight: 500; opacity: .75; }
+.slist li em { margin-left: auto; font-style: normal; font: 600 16px var(--round); opacity: .75; }
+.sbars { display: flex; align-items: flex-end; gap: 4px; height: 160px; margin-top: 18px; }
+.sbars i { flex: 1; background: rgba(255,255,255,.35); border-radius: 4px 4px 0 0; }
+.sbars i.on { background: #fff; }
+.saxis { display: flex; gap: 4px; font-size: 12px; opacity: .7; margin-top: 4px; }
+.saxis span { flex: 1; text-align: center; }
+.sgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 14px; margin-top: 22px; }
+.sgrid small { display: block; font-size: 13px; opacity: .65; margin-bottom: 3px; }
+.sgrid b { font-size: 19px; line-height: 1.2; }
+.sshare { margin-top: 30px; align-self: flex-start; background: #fff; color: #000; border: 0; border-radius: 22px; padding: 11px 26px; font-weight: 700; font-size: 17px; }
+.shint { text-align: center; font-size: 13px; opacity: .6; }
